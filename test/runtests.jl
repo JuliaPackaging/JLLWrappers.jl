@@ -130,6 +130,47 @@ module TestJLL end
             @test endswith(libxlsreader_path, libxlsreader_unversioned_path)
         end
 
+        # On musl, each library is first loaded by its SONAME through a generated stub.
+        # The stubs are ordinary shared libraries, so glibc can load them, too.
+        @static if VERSION >= v"1.6.0-DEV" && Sys.islinux()
+            soname = "libxlsreader.so.8"
+            stub = JLLWrappers.make_stub(libxlsreader_path, soname, String[])
+            for memfd in (true, false)
+                file = JLLWrappers.with_stub_file(stub; memfd=memfd) do file
+                    @test startswith(file, "/proc/self/fd/") == memfd
+                    @test read(file)[1:length(stub)] == stub
+                    # The symbols of the library are visible through its stub
+                    handle = Base.Libc.Libdl.dlopen(file)
+                    @test Base.Libc.Libdl.dlsym(handle, :xls_getVersion) ==
+                        Base.Libc.Libdl.dlsym((@eval TestJLL libxls_jll.libxlsreader_handle), :xls_getVersion)
+                    # glibc, unlike musl, would take a later stub with this path for this one
+                    Base.Libc.Libdl.dlclose(handle)
+                    file
+                end
+                @test memfd || !ispath(file)
+            end
+            # The name must lead to the library
+            @test !JLLWrappers.musl_preload(libxlsreader_path, "libfoo.so", Base.Libc.Libdl.RTLD_LAZY, String[])
+            # No writable directory is needed
+            withenv("TMPDIR" => "/nonexistent") do
+                @test_throws Exception mktemp()
+                @test JLLWrappers.musl_preload(libxlsreader_path, soname, Base.Libc.Libdl.RTLD_LAZY, String[])
+            end
+        end
+
+        # A library with dependencies in other JLLs, both from artifacts (Bzip2_jll, which uses
+        # LazyJLLWrappers) and from Julia itself (Zlib_jll), which only musl needs help with
+        # (JuliaLang/julia#40556)
+        @static if VERSION >= v"1.6.0-DEV" && JLLWrappers.is_musl
+            Pkg.add("FreeType2_jll")
+            @eval TestJLL using FreeType2_jll
+            @test @eval TestJLL FreeType2_jll.is_available()
+            @test (@eval TestJLL FreeType2_jll.libfreetype_handle) != C_NULL
+            for lib in ("libfreetype.so", "libbz2.so", "libz.so")
+                @test count(l -> startswith(basename(l), lib), Base.Libc.Libdl.dllist()) == 1
+            end
+        end
+
         # Issue #20
         if Sys.iswindows()
             @test Sys.BINDIR ∈ JLLWrappers.get_julia_libpaths()

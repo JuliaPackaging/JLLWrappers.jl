@@ -33,6 +33,9 @@ function excat(exs::Union{Expr,Nothing}...)
     return esc(ex)
 end
 
+@static if VERSION >= v"1.6.0-DEV"
+    include("musl/musl.jl")
+end
 include("toplevel_generators.jl")
 include("wrapper_generators.jl")
 include("runtime.jl")
