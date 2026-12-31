@@ -15,6 +15,10 @@ macro declare_library_product(product_name, product_soname)
             else
                 $(product_name) = ""
             end
+            # Needed by `@init_library_product`
+            @static if $is_musl
+                const $(Symbol(product_name, "_soname")) = $(product_soname)
+            end
         end
     end
 
@@ -51,6 +55,13 @@ macro init_library_product(product_name, product_path, dlopen_flags)
     handle_name = Symbol(string(product_name, "_handle"))
     preference_name = string(product_name, "_path")
     path_name = Symbol(preference_name)
+    # On musl, this library and its dependencies can't find each other unless we do this first
+    preload = @static if VERSION >= v"1.6.0-DEV" && is_musl
+        soname = Symbol(product_name, "_soname")
+        :(JLLWrappers.musl_preload($(path_name)::String, $(soname), $(dlopen_flags), LIBPATH_list))
+    else
+        nothing
+    end
     return excat(quote
             global $(path_name)
             if $(path_name) === nothing
@@ -60,6 +71,7 @@ macro init_library_product(product_name, product_path, dlopen_flags)
             # of `ccall` with its path/SONAME will find this path immediately.
             # dlopen_flags === nothing means to not dlopen the library.
             if $(dlopen_flags) !== nothing
+                $(preload)
                 global $(handle_name) = dlopen($(path_name)::String, $(dlopen_flags))
             end
             push!(LIBPATH_list, dirname($(path_name)::String))

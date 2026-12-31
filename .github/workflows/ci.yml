@@ -71,3 +71,19 @@ jobs:
           arch: ${{ matrix.julia-arch }}
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-runtest@v1
+
+  test-musl:
+    name: Julia ${{ matrix.julia-version }} - Alpine (musl)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        julia-version:
+          - "1.10"
+          - "1.11"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run tests
+        run: >
+          docker run --rm -v "$PWD:/pkg" -w /pkg julia:${{ matrix.julia-version }}-alpine
+          julia --project=. -e 'using Pkg; Pkg.test()'
